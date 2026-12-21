@@ -126,6 +126,13 @@ def _row_unit(label: str, table_unit: str) -> str:
     return "" if numbers.NOT_MONEY.search(label) else table_unit
 
 
+def _within(line: str, index: int, places: tuple[Cell, ...]) -> tuple[Cell, ...]:
+    """The place of a row's cell number `index`, positioned within that cell alone."""
+    start = sum(len(piece) + 3 for piece in line.split(" | ")[:index])
+    end = start + len(line.split(" | ")[index])
+    return tuple(replace(c, start=c.start - start, end=c.end - start) for c in places if start <= c.start < end)
+
+
 def _table(label: str, rows: list[list[str]], caption: str) -> list[Block]:
     """A pptx or docx table: the header row and caption say what every cell below is about and in."""
     if not rows:
@@ -134,13 +141,16 @@ def _table(label: str, rows: list[list[str]], caption: str) -> list[Block]:
     unit = _table_unit(caption, header)
     context = " ".join([caption, *header]).strip()
     out = [Block(0, label, cell, context=context) for cell in header]
+    lines = [" | ".join(" ".join(cell.replace("|", " ").split()) for cell in row) for row in rows]
+    located = _places(lines)
     ranks = {i for i, h in enumerate(header) if _RANK.fullmatch(h.strip()) or i == 0 and not h.strip()}
     money = [not numbers.COUNTED.search(h) or _unit_of(h) is not None for h in header]
-    for row in rows[1:]:
+    for n, row in enumerate(rows[1:], start=1):
         row_unit = _row_unit(row[0], unit) if row else ""
         out += [Block(0, label, cell, unit=row_unit if i >= len(money) or money[i] else "",
                       cells=bool(row_unit) and i > 0 and (i >= len(money) or money[i]),
-                      context=f"{context} {row[0]}" if i else context)
+                      context=f"{context} {row[0]}" if i else context,
+                      places=_within(lines[n], i, located.get(n, ())))
                 for i, cell in enumerate(row) if not (i in ranks and _BARE_NUMBER.match(cell))]
     return out
 

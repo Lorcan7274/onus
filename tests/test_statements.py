@@ -1,10 +1,15 @@
 """Table cells lined up by row and period: contradicted, confirmed, or about a period the evidence lacks."""
 
-import pytest
+import io
 
+import docx
+import pytest
+from pptx import Presentation
+
+from onus import cli
 from onus import evidence as ev
 from onus.engine import check
-from onus.report import as_dict
+from onus.report import as_dict, render_text
 from onus.settings import Settings
 from onus.statements import Period, period
 
@@ -178,3 +183,55 @@ def test_a_finding_says_which_of_two_equal_numbers_in_a_row_it_means(tmp_path):
     [f] = r.findings
     assert (f.code, f.start) == ("ONS005", f.snippet.rindex("$55,425"))
     assert as_dict(r)["findings"][0]["start"] == f.start
+
+
+ROWS = [["(In thousands)", "Three Months Ended June 30, 2024", "Three Months Ended June 30, 2023"],
+        ["Ride revenue", "$55,425", "$55,336"], ["Repair costs", "32,798", "33,314"], ["Net income", "4,452", "3,443"]]
+
+
+def _docx_table(path):
+    d = docx.Document()
+    table = d.add_table(len(ROWS), 3)
+    for i, row in enumerate(ROWS):
+        for j, text in enumerate(row):
+            table.cell(i, j).text = text
+    d.save(str(path))
+
+
+def _pptx_table(path):
+    deck = Presentation()
+    shape = deck.slides.add_slide(deck.slide_layouts[6]).shapes.add_table(len(ROWS), 3, 0, 0, 9000000, 3000000)
+    for i, row in enumerate(ROWS):
+        for j, text in enumerate(row):
+            shape.table.cell(i, j).text = text
+    deck.save(str(path))
+
+
+@pytest.mark.parametrize(("name", "write"), [("memo.docx", _docx_table), ("deck.pptx", _pptx_table)])
+def test_a_word_or_powerpoint_table_is_lined_up_too(tmp_path, name, write):
+    write(tmp_path / name)
+    evidence = ev.Evidence()
+    evidence.add("filing.md", FILING)
+    r = check(tmp_path / name, evidence, Settings(llm=False))
+    assert flagged(r) == [("ONS005", "$55,336")]
+
+
+def test_the_summary_does_not_call_unchecked_numbers_supported(tmp_path):
+    out = io.StringIO()
+    render_text([run(tmp_path, FIRST_QUARTER, ignore=("ONS002",))], out)
+    assert "supported" not in out.getvalue()
+    assert "No findings across 3 claims; 2 numbers not checked (numbers only)." in out.getvalue()
+    assert as_dict(run(tmp_path, FIRST_QUARTER))["unchecked"] == 2
+
+
+def test_top_prints_only_the_strongest_findings_and_says_how_many_there_were(tmp_path, capsys):
+    (tmp_path / "filing.md").write_text(FILING)
+    (tmp_path / "release.md").write_text("Fares were $71.3 million in 2019.\n\n" + QUARTER
+                                         + "| Ride revenue | $55,425 | $55,336 |\n| Net income | 4,452 | 3,443 |\n")
+    command = [str(tmp_path / "release.md"), "--evidence", str(tmp_path / "filing.md"), "--no-llm", "--top"]
+    assert cli.main([*command, "1"]) == 1
+    out = capsys.readouterr().out
+    assert "ONS005 $55,336" in out and "ONS001" not in out
+    assert "the 1 strongest of 3 findings" in out
+    with pytest.raises(SystemExit):
+        cli.main([*command, "0"])

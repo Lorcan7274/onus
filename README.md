@@ -150,6 +150,32 @@ Table rows (`a | b | c`) are read cell by cell.
   that are percentages, per-share figures or counts. Rank columns are not
   claims.
 
+### Two statements side by side
+
+When both the document and the evidence have tables with dated columns, such
+as an earnings release and its 10-Q, onus lines the cells up by row label and
+period.
+
+- **A different value is ONS005.** The message gives the evidence's figure.
+  This also catches a number copied from the wrong column, which appears in
+  the evidence and would otherwise pass. It is reported only when most of the
+  lined-up cells in that table agree, because a restated or adjusted table
+  differs from top to bottom.
+- **A period the evidence has no column for is not checked.** A 10-K has no
+  fourth-quarter column, so it can neither confirm nor fault one. onus counts
+  these numbers in a note and leaves them out of the findings;
+  `--extend-select ONS006` lists them. The column's date still gets its
+  ONS002, and a row with a contradicted cell keeps all its findings. Evidence
+  with fewer than 40 dated cells is not treated as a set of statements, so
+  every column is checked against it.
+- **Percentages can come from the document's own table.** A change between two
+  neighbouring cells, or a margin on the table's revenue row, counts as
+  arithmetic (ONS004) if neither input was flagged.
+
+A long release can still collect a hundred findings. `--top 20` prints the 20
+strongest: contradictions, then unsupported numbers in rows the evidence also
+has, then the rest.
+
 ## Charts
 
 A native chart object carries its numbers exactly, so it is read with no
@@ -194,11 +220,13 @@ read.
 | ONS002 | exact | A year, quarter, date or duration the evidence does not contain |
 | ONS003 | exact, model may clear | A small count (12 or under) the evidence does not state |
 | ONS004 | exact | A number supported only by arithmetic *(off by default; "show your working")* |
+| ONS005 | exact | A table number the evidence states differently for the same row and period |
+| ONS006 | exact | A number for a period the evidence has no column for *(off by default)* |
 | ONS101 | model | A factual claim the evidence does not support |
 | ONS102 | model | A claim the evidence contradicts |
 | ONS201 | model | A number the extractor missed *(off by default; a measure of the extractor)* |
 
-**Exit codes:** `0` every claim supported, `1` findings, `2` usage or file error.
+**Exit codes:** `0` no findings, `1` findings, `2` usage or file error.
 
 `--no-llm` runs tier 1 only: offline, deterministic, free. Without it onus
 needs a provider key (`ANTHROPIC_API_KEY` for the default model) and stops
@@ -252,7 +280,14 @@ results vary by model and run.
   tier 2's job, and it currently judges only claims that tier 1 can't settle.
 - **A row claim covers every column.** A claim made of a document table's row
   carries all its table's period headers, so a Q2 cell can still match the
-  evidence's six-month column when the document's table has one too.
+  evidence's six-month column when the document's table has one too, unless the
+  evidence has a row with the same label to line it up with.
+- **Rows line up by label.** Labels must match word for word, apart from case,
+  punctuation and footnote marks: "Net sales" and "Revenue" are not lined up.
+  Two measures that share a label but are defined differently can be reported
+  as a contradiction.
+- **An error in an uncovered period is missed.** onus does not check whether a
+  table's rows add up.
 - **A year and a count can look alike.** Anything from 1950 to 2099 could be
   either, so the words around it decide which it reads as ("2000 users" is a
   count, "in 2000" a year) and which rule code a finding gets. Matching tries

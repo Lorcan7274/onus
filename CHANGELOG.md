@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- ONS005: a table number that differs from the evidence's cell for the same
+  row and period is reported with the evidence's value, even if the number
+  appears elsewhere in the evidence. A cell that agrees is supported.
+
+- A number in a column for a period the evidence's statements do not cover is
+  counted in a note and no longer reported as ONS001 or ONS003. So is a
+  sentence repeating one. ONS006, off by default, lists them, and the JSON
+  report counts them as `unchecked`.
+
+- A percentage that a document's own table row or revenue line gives counts as
+  arithmetic, if its inputs were not flagged.
+
+- `--top N` prints each document's strongest findings. Each finding in the JSON
+  report has a `start`, the number's position in its snippet.
+
+- A table split by a page break keeps its column headers.
+
+- Checking a long filing takes a fraction of the time: quantities are looked up
+  by value.
+
 - A statement's cell in the evidence supports a claim only if its row label
   or column header shares a word with the claim, a cell under a six-month
   column only a claim that names the half, and one under an annual column any

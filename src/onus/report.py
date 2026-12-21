@@ -32,7 +32,11 @@ def render_text(results: list[Result], stream=None, summary: bool = True) -> Non
         claims = sum(len(r.claims) for r in results)
         total = sum(counts.values())
         mode = "numbers + model" if any(r.used_model for r in results) else "numbers only"
-        if not total:
+        unchecked = sum(r.unchecked for r in results)
+        if not total and unchecked:
+            print(f"No findings across {claims} claims; {unchecked} number{'s' if unchecked != 1 else ''} "
+                  f"not checked ({mode}).", file=stream)
+        elif not total:
             print(f"All {claims} claims supported ({mode}).", file=stream)
         else:
             top = ", ".join(f"{c} ×{n}" for c, n in counts.most_common())
@@ -53,6 +57,7 @@ def as_dict(r: Result) -> dict:
         "evidence_passages": r.evidence_passages,
         "used_model": r.used_model,
         "notes": r.notes,
+        "unchecked": r.unchecked,
         "findings": [{"code": f.code, "message": f.message, "label": f.label, "snippet": f.snippet,
                       "severity": f.severity, "confidence": f.confidence, "evidence": f.evidence, "start": f.start}
                      for f in r.sorted()],
