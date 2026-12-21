@@ -39,6 +39,7 @@ import os
 import re
 import subprocess
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -422,6 +423,28 @@ class Passage:
         return text[bounds[-1] if bounds else 0:stop.start() if stop else len(text)]
 
 
+class _ByValue:
+    """Quantities found by value, so a claim is compared only with those near it. `entries` holds each
+    one with its passage and its place in that passage's list."""
+
+    def __init__(self, entries: list[tuple[Passage, int, numbers.Quantity]]):
+        self.entries = entries
+        order = sorted((e.value, i) for i, (_, _, e) in enumerate(entries) if e.kind != "number")
+        self.values = [v for v, _ in order]
+        self.positions = [i for _, i in order]
+        self.plain = [i for i, (_, _, e) in enumerate(entries) if e.kind == "number"]
+
+    def matching(self, q: numbers.Quantity) -> Iterator[tuple[Passage, int, numbers.Quantity]]:
+        # A magnitude reads as itself, as a percentage or at its table's scale; a fraction allows a whole unit.
+        readings = {1.0, 100.0, q.scale} if q.kind == "number" else {1.0}
+        near = set(self.plain)
+        for scale in readings:
+            value, slack = q.value * scale, (q.tolerance * 2 + 1e-6) * scale
+            near.update(self.positions[bisect.bisect_left(self.values, value - slack):
+                                       bisect.bisect_right(self.values, value + slack)])
+        return (self.entries[i] for i in sorted(near) if q.matches(self.entries[i][2]))
+
+
 @dataclass
 class Evidence:
     passages: list[Passage] = field(default_factory=list)
@@ -433,10 +456,27 @@ class Evidence:
         for i, chunk in enumerate(_chunks(text)):
             name = f"{source}#{i + 1}" if i else source
             self.passages.append(Passage(name, chunk, kind, strict, header, plain, unit))
-        self.__dict__.pop("_index", None)
+        for cached in ("_index", "_stated", "_derived"):
+            self.__dict__.pop(cached, None)
 
     def __bool__(self) -> bool:
         return bool(self.passages)
+
+    @cached_property
+    def _stated(self) -> _ByValue:
+        return _ByValue([(p, i, e) for p in self.passages for i, e in enumerate(p.quantities)])
+
+    @cached_property
+    def _derived(self) -> _ByValue:
+        return _ByValue([(p, i, d) for p in self.passages for i, d in enumerate(p.derived)])
+
+    def stating(self, q: numbers.Quantity) -> Iterator[tuple[Passage, numbers.Quantity]]:
+        """Every quantity in the evidence that states `q`, with its passage, in reading order."""
+        return ((p, e) for p, _, e in self._stated.matching(q))
+
+    def deriving(self, q: numbers.Quantity) -> Iterator[tuple[Passage, int, numbers.Quantity]]:
+        """Every change or ratio the evidence licenses that matches `q`, with its index in its passage."""
+        return self._derived.matching(q)
 
     def contains(self, quote: str) -> Passage | None:
         """The passage holding `quote` word for word.
