@@ -150,31 +150,12 @@ Table rows (`a | b | c`) are read cell by cell.
   that are percentages, per-share figures or counts. Rank columns are not
   claims.
 
-### Two statements side by side
-
-When both the document and the evidence have tables with dated columns, such
-as an earnings release and its 10-Q, onus lines the cells up by row label and
-period.
-
-- **A different value is ONS005.** The message gives the evidence's figure.
-  This also catches a number copied from the wrong column, which appears in
-  the evidence and would otherwise pass. It is reported only when most of the
-  lined-up cells in that table agree, because a restated or adjusted table
-  differs from top to bottom.
-- **A period the evidence has no column for is not checked.** A 10-K has no
-  fourth-quarter column, so it can neither confirm nor fault one. onus counts
-  these numbers in a note and leaves them out of the findings;
-  `--extend-select ONS006` lists them. The column's date still gets its
-  ONS002, and a row with a contradicted cell keeps all its findings. Evidence
-  with fewer than 40 dated cells is not treated as a set of statements, so
-  every column is checked against it.
-- **Percentages can come from the document's own table.** A change between two
-  neighbouring cells, or a margin on the table's revenue row, counts as
-  arithmetic (ONS004) if neither input was flagged.
-
-A long release can still collect a hundred findings. `--top 20` prints the 20
-strongest: contradictions, then unsupported numbers in rows the evidence also
-has, then the rest.
+When both sides have tables with dated columns, such as an earnings release
+and its 10-Q, cells are also compared by row label and period. A different
+value is ONS005, even if the number appears elsewhere in the evidence. A
+number for a period the evidence has no column for is counted in a note, not
+flagged; `--extend-select ONS006` lists them. `--top 20` prints only the 20
+strongest findings.
 
 ## Charts
 
@@ -282,12 +263,8 @@ results vary by model and run.
   carries all its table's period headers, so a Q2 cell can still match the
   evidence's six-month column when the document's table has one too, unless the
   evidence has a row with the same label to line it up with.
-- **Rows line up by label.** Labels must match word for word, apart from case,
-  punctuation and footnote marks: "Net sales" and "Revenue" are not lined up.
-  Two measures that share a label but are defined differently can be reported
-  as a contradiction.
-- **An error in an uncovered period is missed.** onus does not check whether a
-  table's rows add up.
+- **Rows line up by exact label.** "Net sales" and "Revenue" are not compared,
+  and two measures that share a label can be reported as a contradiction.
 - **A year and a count can look alike.** Anything from 1950 to 2099 could be
   either, so the words around it decide which it reads as ("2000 users" is a
   count, "in 2000" a year) and which rule code a finding gets. Matching tries
