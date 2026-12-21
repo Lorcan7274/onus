@@ -114,6 +114,8 @@ class Cell:
     column: str
     section: str = ""
     table: int = field(default=0, compare=False)  # which of a text's tables it is in
+    row: int = field(default=0, compare=False)
+    dated: str = field(default="", compare=False)  # `column` with the year its table states beside or above it
 
 
 def _parts(line: str, offset: int) -> list[tuple[int, int, str]]:
@@ -146,8 +148,9 @@ def _worded(sentence: str, q: numbers.Quantity) -> bool:
 
 
 def _slots(line: str) -> list[str]:
-    """A row's cells in place, empty ones kept and lone currency signs dropped."""
-    return [t for t in (piece.strip() for piece in line.split("|")) if t not in ("$", "€", "£")]
+    """A row's cells in place, empty ones kept and lone currency signs dropped, but not a "$ | %" heading."""
+    slots = [piece.strip() for piece in line.split("|")]
+    return slots if "%" in slots else [t for t in slots if t not in ("$", "€", "£")]
 
 
 def _filled(slots: list[str]) -> list[str]:
@@ -180,30 +183,31 @@ def _columns(headers: list[tuple[list[str], list[str]]], row: list[str], places:
     return out
 
 
+_DAY = re.compile(rf"(?:as\s+of\s+|at\s+)?{numbers.MONTH}\.?\s+\d{{1,2}},?", re.I)
+
+
 def table_cells(text: str) -> list[Cell]:
     """Every number filling a cell after the first in each `a | b | c` row of `text`, with its row's
     label and the headers above its column. Only a statement's rows count: those under a unit note
     or a period header, or with two numbers or more. A blank line ends a table."""
     out: list[Cell] = []
     headers: list[tuple[list[str], list[str]]] = []
-    in_data, stated, pos, section, width = False, False, 0, "", 0
+    in_data, stated, pos, section = False, False, 0, ""
     pending: list[Cell] = []  # a bare headerless row's cells, kept once a second row shows it is a table
     table = 0
-    above: tuple[list[tuple[list[str], list[str]]], int] = [], 0  # the last table's headers and width
+    outer: list[tuple[list[str], list[str]]] = []  # the headers above a "2022" row partway down a table
+    stub = ""  # the heading of the label column, if it names a year: "2020: | First Quarter"
     noted = False  # the last line was a unit note: a blank line before its table keeps it
-    for line in text.split("\n"):
+    for n, line in enumerate(text.split("\n")):
         start, pos = pos, pos + len(line) + 1
         if not line.strip():
-            if in_data and headers:
-                above = headers, width
+            outer, stub = [], ""
             headers, in_data, stated, section, pending = [], False, stated and noted, "", []
             table += 1
             continue
         if _SEPARATOR.fullmatch(line.strip()):
             continue  # "|---|:---:|" only rules a markdown table
         row = "|" in line
-        if not row and re.search(r"[A-Za-z]", line):
-            above = [], 0  # words between two tables: the second is its own
         parts = _parts(line, start) if row else [(start, pos - 1, line.strip())]
         values = [c for c in parts[1:] if numbers.VALUE_CELL.fullmatch(c[2])] if row else []
         noted = bool(numbers.UNIT_NOTE.search(line)) and not values
@@ -213,13 +217,12 @@ def table_cells(text: str) -> list[Cell]:
         years = bool(values) and all(_YEAR.fullmatch(t) for _, _, t in values) and not in_data
         named = [t for _, _, t in parts if not _DASHES.fullmatch(t)]
         if (not values and short and len(named) == 1 and (row or named[0].endswith(":"))
-                and not numbers.PERIOD_HEADER.search(line) and not numbers.UNIT_NOTE.search(line)):
+                and not _DAY.fullmatch(named[0]) and not numbers.PERIOD_HEADER.search(line)
+                and not numbers.UNIT_NOTE.search(line)):
             section = named[0].rstrip(":")  # "Operating income:" heads the rows below it
             continue
         if values and not years:
-            in_data, width = True, len(_slots(line))
-            if not headers and width == above[1]:
-                headers = above[0]  # a page break splits a table, and only its first part has the headers
+            in_data = True
             if stated or len(values) > 1 and 2 * len(values) >= len(parts) - 1:
                 row_slots = _slots(line)
                 places, at = [], 0
@@ -228,8 +231,9 @@ def table_cells(text: str) -> list[Cell]:
                     places.append(at)
                     at += 1
                 columns = _columns(headers, row_slots, places)
-                found = [Cell(a, b, parts[0][2], c, section, table)
-                         for (a, b, _), c in zip(values, columns, strict=True)]
+                dated = _columns([*outer, *headers], row_slots, places) if outer else columns
+                found = [Cell(a, b, parts[0][2], c, section, table, n, f"{stub} {d}".strip())
+                         for (a, b, _), c, d in zip(values, columns, dated, strict=True)]
                 if stated or headers or pending or re.search(r"[$€£%]", line):
                     out += pending + found
                     pending = []
@@ -237,10 +241,14 @@ def table_cells(text: str) -> list[Cell]:
                     pending = found
         elif short and (numbers.PERIOD_HEADER.search(line) or (row and not in_data)):
             if in_data:
+                lone = row and len(named) == 1 and _YEARS.fullmatch(named[0].rstrip(":")) is not None
+                outer, stub = (outer or headers) if lone else [], ""
                 headers, in_data = [], False
             stated = stated or bool(numbers.PERIOD_HEADER.search(line))
             cells = [t for _, _, t in parts if not numbers.UNIT_NOTE.search(t) and not _DASHES.fullmatch(t)]
             if cells:
+                if row and len(cells) > 1 and _YEARS.search(first := line.strip().strip("|").split("|")[0]):
+                    stub = first.strip()
                 slots = ["" if numbers.UNIT_NOTE.search(t) or _DASHES.fullmatch(t) else t for t in _slots(line)]
                 headers = [*headers[-3:], (_filled(slots), cells)]  # a table's header is a few rows at most
     return out
@@ -440,7 +448,8 @@ class _ByValue:
 
     def __init__(self, entries: list[tuple[Passage, int, numbers.Quantity]]):
         self.entries = entries
-        order = sorted((e.value, i) for i, (_, _, e) in enumerate(entries) if e.kind != "number")
+        order = sorted((e.value, i) for i, (_, _, e) in enumerate(entries)
+                       if e.kind != "number" and math.isfinite(e.value))
         self.values = [v for v, _ in order]
         self.positions = [i for _, i in order]
         self.plain = [i for i, (_, _, e) in enumerate(entries) if e.kind == "number"]

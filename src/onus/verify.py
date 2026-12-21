@@ -56,12 +56,16 @@ class Failure:
     quantity: numbers.Quantity | None = None
     stated: str = ""  # what the evidence's cell for the same row and period states instead
     source: str | None = None
+    missing: bool = True  # tier 1 found no number like it either
     known_row: bool = False  # the evidence has a table row with this number's label
 
     @property
     def code(self) -> str:
-        if self.stated:
-            return "ONS005"
+        return "ONS005" if self.stated else self.unstated
+
+    @property
+    def unstated(self) -> str:
+        """The rule for a number the evidence does not hold, whatever its row says."""
         if self.kind in ("year", "quarter", "date", "duration"):
             return "ONS002"
         if self.kind == "count" and self.value <= SMALL_COUNT:

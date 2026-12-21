@@ -38,3 +38,11 @@ def test_the_index_finds_derived_values_and_sees_evidence_added_later():
     assert not list(evidence.stating(claim))
     evidence.add("b.md", "Backlog fell 33%.")
     assert [p.source for p, _ in evidence.stating(claim)] == ["b.md"]
+
+
+def test_a_number_too_long_for_a_float_hides_no_other():
+    evidence = Evidence()
+    evidence.add("notes.md", f"The key has 2048 bits, exponent 65537, 2 primes and modulus {'7' * 617}.\n\n"
+                             "Payroll rose to $75M from $96M.\n\nRent rose to $89M from $27M.\n")
+    [q] = numbers.find("Rent grew 230%.")
+    assert any(True for _ in evidence.deriving(q))

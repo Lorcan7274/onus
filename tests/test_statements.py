@@ -6,7 +6,7 @@ import docx
 import pytest
 from pptx import Presentation
 
-from onus import cli
+from onus import claims, cli, documents
 from onus import evidence as ev
 from onus.engine import check
 from onus.report import as_dict, render_text
@@ -48,6 +48,17 @@ FILING = """\
     ("FY 2021", Period("year", 2021, None)),
     ("December 31, 2023", Period("", 2023, 12)),
     ("9/30/2024", Period("", 2024, 9)),
+    ("FY2024", Period("year", 2024)),
+    ("Q2 FY2024", Period("quarter", 2024, None, 2)),
+    ("Third Quarter Fiscal 2025", Period("quarter", 2025, None, 3)),
+    ("Fourth Quarter 2024", Period("quarter", 2024, None, 4)),
+    ("H2 2024", Period("half", 2024, None, 2)),
+    ("Three Months Ended October 1, 2023", Period("quarter", 2023, 9)),
+    ("Year Ended January 1, 2023", Period("year", 2022, 12)),
+    ("12 Weeks Ended June 15, 2024", Period("quarter", 2024, 6)),
+    ("Three Months Ended 30/06/2024", Period("quarter", 2024, 6)),
+    ("Amounts may not sum Q2 2024", Period("quarter", 2024, None, 2)),
+    ("Quarter Total 2023", None),
     ("% Change", None),
     ("Total", None),
 ])
@@ -163,13 +174,10 @@ def test_findings_are_ranked_with_contradictions_first(tmp_path):
     assert [f.code for f in r.ranked()][:2] == ["ONS005", "ONS001"]
 
 
-def test_a_table_split_by_a_page_break_keeps_its_columns():
-    page = "| | Q1 2024 | Q2 2024 |\n| --- | --- | --- |\n| Rides | 1,204 | 1,377 |\n| Repairs | 311 | 298 |\n"
-    rest = "\n| Depots | 14,200 | 15,100 |\n| --- | --- | --- |\n| Docks | 9,700 | 9,900 |\n"
-    assert {c.label: c.column for c in ev.table_cells(page + rest)} == dict.fromkeys(
-        ("Rides", "Repairs", "Depots", "Docks"), "Q2 2024")
-    wider = "\n| Depots | 14,200 | 15,100 | 16,000 |\n| Docks | 9,700 | 9,900 | 9,950 |\n"
-    assert {c.column for c in ev.table_cells(page + wider) if c.label == "Docks"} == {""}
+def test_a_table_does_not_take_the_headers_of_the_one_above_it():
+    first = "| Region | Customers | Revenue |\n|---|---|---|\n| North | 410 | $75M |\n| South | 220 | $60M |\n"
+    cells = ev.table_cells(first + "\n| Office rent | 35 | $12M |\n| Travel | 18 | $3M |\n")
+    assert {c.column for c in cells if c.label in ("Office rent", "Travel")} == {""}
 
 
 def test_within_a_rule_numbers_in_rows_the_evidence_also_has_rank_higher(tmp_path):
@@ -235,3 +243,162 @@ def test_top_prints_only_the_strongest_findings_and_says_how_many_there_were(tmp
     assert "the 1 strongest of 3 findings" in out
     with pytest.raises(SystemExit):
         cli.main([*command, "0"])
+
+
+NAMES = ("Ride revenue", "Repair costs", "Net income", "Staff costs", "Interest expense", "Tier 1 rentals",
+         "Tier 2 rentals", "Gross profit", "Cost of revenue", "Operating expenses", "Operating income", "Fuel")
+VALUES = {n: [(i + 3) * 7919 + j * 611 for j in range(4)] for i, n in enumerate(NAMES)}
+
+
+def statement(*columns, rows=NAMES, extra=""):
+    head = "| (In thousands) | " + " | ".join(columns) + " |\n|" + " --- |" * (len(columns) + 1) + "\n"
+    return head + "".join(f"| {n} | " + " | ".join(f"{v:,}" for v in VALUES[n][:len(columns)]) + " |\n"
+                          for n in rows) + extra
+
+
+QUARTERS = statement(*(f"Three Months Ended {d}" for d in ("June 30, 2024", "June 30, 2023")),
+                     *(f"Six Months Ended {d}" for d in ("June 30, 2024", "June 30, 2023")))
+REVENUE = VALUES["Ride revenue"]
+
+
+@pytest.mark.parametrize(("row", "bad"), [
+    ("| Net income | 40 | 41 |", ["40", "41"]), ("| Net income | 39,595 | 0 |", ["0"]),
+    ("| Net income | 39.6 | 40,206 |", ["39.6"]), ("| Net income | 39,595,000 | 40,206 |", ["39,595,000"])])
+def test_a_cell_agrees_only_at_its_tables_scale(tmp_path, row, bad):
+    document = QUARTER + f"| Ride revenue | {REVENUE[0]:,} | {REVENUE[1]:,} |\n{row}\n"
+    assert [m for _, m in flagged(run(tmp_path, document, QUARTERS))] == bad
+
+
+def test_a_cell_more_precise_than_the_evidence_is_not_supported(tmp_path):
+    filing = QUARTERS + "| Occupancy rate | 41% | 39% | 40% | 38% |\n"
+    r = run(tmp_path, QUARTER + f"| Ride revenue | {REVENUE[0]:,} | {REVENUE[1]:,} |\n"
+                                "| Occupancy rate | 41.4% | 39% |\n", filing)
+    assert flagged(r) == [("ONS001", "41.4%")]
+
+
+@pytest.mark.parametrize("off", [{"select": ("ONS001",)}, {"ignore": ("ONS005",)}])
+def test_a_number_the_evidence_lacks_is_reported_without_the_contradiction_rule(tmp_path, off):
+    r = run(tmp_path, QUARTER + "| Ride revenue | $55,425 | $55,336 |\n| Net income | 4,452 | 3,443 |\n", **off)
+    assert flagged(r) == [("ONS001", "$55,336")]
+
+
+YEARS = ("2024", "2023", "2022", "2021")
+FIFTY_TWO = [f"Three Months Ended {d}" for d in ("October 1, 2023", "October 2, 2022", "July 2, 2023", "July 3, 2022")]
+
+
+@pytest.mark.parametrize(("header", "columns", "note"), [
+    ("FY2024", YEARS, ""), ("Year Ended December 31, 2024", YEARS, ""), ("Q3 2023", FIFTY_TWO, ""),
+    ("Q2 FY2024", [f"Three Months Ended June 30, {y}" for y in YEARS], ""),
+    ("Q3 FY2025", [f"Three Months Ended March 31, {y}" for y in ("2025", *YEARS[:3])],
+     "\nOur fiscal year ends on the last day of June.\n")])
+def test_a_period_the_evidence_words_another_way_is_still_checked(tmp_path, header, columns, note):
+    document = f"| (In thousands) | {header} |\n| --- | --- |\n| Ride revenue | 99,999 |\n"
+    r = run(tmp_path, document, statement(*columns, extra=note))
+    assert "99,999" in [m for _, m in flagged(r)] and r.unchecked == 0
+
+
+@pytest.mark.parametrize("filing", [
+    "| 2020: | First Quarter | Second Quarter | Third Quarter | Fourth Quarter |\n",
+    "| For the Year Ended December 31, 2020 | First Quarter | Second Quarter | Third Quarter | Fourth Quarter |\n",
+    "| | Quarter | | | |\n| --- | --- | --- | --- | --- |\n| | First (1) | Second | Third | Fourth |\n"
+    "| 2021 | | | | |\n| Fuel | 1,204 | 1,377 | 1,411 | 1,502 |\n| 2020 | | | | |\n"])
+def test_a_filings_quarterly_table_is_dated_by_the_year_beside_or_above_it(tmp_path, filing):
+    filing = statement(*(f"Year Ended December 31, {y}" for y in (2020, 2019, 2018, 2017))) + "\n" + filing + (
+        "| Ride revenue | 47,488 | 26,106 | 23,409 | 25,337 |\n| Repair costs | 9,104 | 8,220 | 7,313 | 7,911 |\n")
+    r = run(tmp_path, "| (In thousands) | Three Months Ended December 31, 2020 | Year Ended December 31, 2020 |\n"
+                      f"| --- | --- | --- |\n| Ride revenue | 29,337 | {REVENUE[0]:,} |\n"
+                      f"| Repair costs | 7,911 | {VALUES['Repair costs'][0]:,} |\n", filing)
+    assert ("ONS005", "29,337") in flagged(r) and r.unchecked == 0
+
+
+def test_a_table_headed_with_the_wrong_quarter_is_checked(tmp_path):
+    document = statement("Three Months Ended March 31, 2024", rows=NAMES[:2]).replace("23,757", "23,999")
+    r = run(tmp_path, document, QUARTERS)
+    assert ("ONS001", "23,999") in flagged(r) and r.unchecked == 0
+
+
+def test_a_sentence_about_a_covered_period_is_checked_though_an_uncovered_cell_matches(tmp_path):
+    r = run(tmp_path, FIRST_QUARTER + "\nRide revenue was $45.0 million in the second quarter of 2024.\n")
+    assert ("ONS001", "$45.0 million") in flagged(r)
+
+
+@pytest.mark.parametrize("row", ["Gross margin | 69.0%", "Operating margin | 29.3%"])
+def test_a_margin_is_worked_out_only_from_profit_over_revenue(tmp_path, row):
+    filing = FILING.replace("Repair costs", "Cost of revenue").replace("Staff costs", "Operating expenses")
+    r = run(tmp_path, "| (In thousands) | Three Months Ended June 30, 2024 |\n| --- | --- |\n"
+                      "| Ride revenue | 55,425 |\n| Cost of revenue | 32,798 |\n"
+                      "| Gross profit | 22,627 |\n| Operating expenses | 16,252 |\n"
+                      f"| {row} |\n", filing)
+    assert flagged(r) == [("ONS001", row.split(" | ")[1])]
+
+
+def test_a_percentage_from_uncovered_numbers_is_not_called_derived(tmp_path):
+    r = run(tmp_path, "| (In thousands) | Three Months Ended March 31, 2024 | Three Months Ended March 31, 2023 "
+                      "| % Change | Three Months Ended June 30, 2024 |\n| --- | --- | --- | --- | --- |\n"
+                      "| Ride revenue | 44,957 | 45,839 | (1.9)% | 55,425 |\n")
+    [claim] = [c for c in r.claims if "44,957" in c.text]
+    assert (claim.status, claim.derivations, r.unchecked) == ("uncheckable", [], 3)
+
+
+@pytest.mark.parametrize(("document", "filing"), [
+    (statement("Fourth Quarter 2024", rows=["Fuel"]) + "| Net income | 11,111 |\n",
+     statement(*(f"Three Months Ended September 30, {y}" for y in YEARS), extra="\nNet income was 11,111.\n")),
+    (statement("H2 2024", rows=["Fuel"]) + "| Net income | 41,111 |\n", QUARTERS + "\nNet income was 41,111.\n"),
+    (statement("Three Months Ended June 30, 2024", rows=NAMES[:4]) + "| Tier 2 rentals | 64,002 |\n",
+     "\n".join(x for x in QUARTERS.splitlines() if "Tier 2" not in x) + "\n\nTier 2 rentals were 64,002.\n"),
+    (statement("September 30, 2024", rows=NAMES[:4]) + "| Net income | 41,111 |\n",
+     statement(*YEARS) + "\nNet income was 41,111.\n"),
+    (statement("Three Months Ended June 30, 2024", rows=NAMES[:4]) + "| Total | 41,111 |\n",
+     QUARTERS + "| Total | 38,000 | 1 | 2 | 3 |\n\nThe total was 41,111.\n"),
+    (statement("Three Months Ended June 30, 2024", rows=NAMES[:4]) + "| Fuel | 41,111 |\n",
+     QUARTERS + "\n| Fleet | Three Months Ended June 30, 2024 | Three Months Ended June 30, 2023 |\n"
+                "| --- | --- | --- |\n| Leased: | | |\n| Fuel | 41,111 | 40,222 |\n"),
+], ids=["fourth quarter", "second half", "numbered label", "bare year", "total", "another section"])
+def test_a_number_the_evidence_states_is_not_contradicted_by_another_period_or_row(tmp_path, document, filing):
+    assert "ONS005" not in {c for c, _ in flagged(run(tmp_path, document, filing))}
+
+
+def _docx(path, *tables):
+    d = docx.Document()
+    for rows in tables:
+        d.add_paragraph("")
+        table = d.add_table(len(rows), len(rows[0]))
+        for i, row in enumerate(rows):
+            for j, text in enumerate(row):
+                table.cell(i, j).text = text
+    d.save(str(path))
+
+
+def _checked(path):
+    evidence = ev.Evidence()
+    evidence.add("filing.md", FILING)
+    return check(path, evidence, Settings(llm=False))
+
+
+def test_a_word_tables_repeated_value_is_compared_in_each_column(tmp_path):
+    _docx(tmp_path / "memo.docx", [ROWS[0], ["Ride revenue", "$55,425", "$55,425"], *ROWS[2:]])
+    assert flagged(_checked(tmp_path / "memo.docx")) == [("ONS005", "$55,425")]
+
+
+def test_word_tables_are_judged_apart(tmp_path):
+    restated = [ROWS[0], ["Staff costs", "15,911", "14,102"], ["Interest expense", "611", "901"]]
+    _docx(tmp_path / "memo.docx", [ROWS[0], ["Ride revenue", "$55,425", "$53,336"], *ROWS[2:]], restated)
+    assert {c for c, _ in flagged(_checked(tmp_path / "memo.docx"))} == {"ONS001"}
+
+
+def test_a_word_tables_cells_share_a_row(tmp_path):
+    _docx(tmp_path / "memo.docx", [[*ROWS[0], "% Change"], ["Repair costs", "32,798", "33,314", "(1.5)%"]])
+    assert flagged(_checked(tmp_path / "memo.docx")) == []
+
+
+def test_a_listed_uncovered_number_has_its_position(tmp_path):
+    r = run(tmp_path, FIRST_QUARTER, extend_select=("ONS006",))
+    found = [f for f in r.findings if f.code == "ONS006"]
+    assert [f.snippet[f.start:].startswith(m) for f, m in zip(found, ("$44,957", "1,637"), strict=True)] == [True, True]
+    assert not any("--extend-select" in n for n in r.notes)
+
+
+def test_a_number_the_model_missed_is_placed_within_its_sentence(tmp_path):
+    (tmp_path / "memo.md").write_text("We grew. Of 9.9% and 9.9% now.\n")
+    _, [missed], _ = claims.merge(documents.load(tmp_path / "memo.md"), [])
+    assert [missed.text[q.start:q.end] for q in missed.quantities] == ["9.9%", "9.9%"]

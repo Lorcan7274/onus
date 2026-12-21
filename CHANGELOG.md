@@ -14,10 +14,11 @@
 - A percentage that a document's own table row or revenue line gives counts as
   arithmetic, if its inputs were not flagged.
 
-- `--top N` prints each document's strongest findings. Each finding in the JSON
-  report has a `start`, the number's position in its snippet.
+- A "$ | %" pair of column headings no longer shifts the headings beside it, and
+  a date alone on a header row is read as a header.
 
-- A table split by a page break keeps its column headers.
+- `--top N` prints each document's strongest findings. A finding about a number has
+  a `start` in the JSON report, the number's position in its snippet.
 
 - Checking a long filing takes a fraction of the time: quantities are looked up
   by value.

@@ -86,10 +86,13 @@ def check(path: str | Path, evidence: Evidence, settings: Settings, model=None) 
 
     review = statements.Review(checked, evidence)
     checked = review.run()
-    if review.unchecked:
-        n = len(review.unchecked)
+    unchecked = len({(f.claim.block.id, statements.position(f.claim, f.quantity))
+                     for f in review.unchecked if f.quantity is not None})
+    if unchecked:
+        n = unchecked
         notes.append(f"{n} number{'s' if n != 1 else ''} not checked: the evidence has no column for "
-                     f"{'their periods' if n != 1 else 'its period'} (--extend-select ONS006 lists them)")
+                     f"{'their periods' if n != 1 else 'its period'}"
+                     + ("" if "ONS006" in codes else " (--extend-select ONS006 lists them)"))
 
     cleared = set()
     if use_model:
@@ -109,18 +112,19 @@ def check(path: str | Path, evidence: Evidence, settings: Settings, model=None) 
         for f in failures:
             if f.code == "ONS003" and claim.id in cleared:
                 continue
-            if f.stated and "ONS005" in codes:
+            code = f.code if f.code in codes or not f.missing else f.unstated
+            if code == "ONS005" and code in codes:
                 findings.append(_finding("ONS005", f"{f.raw}: {f.stated}", claim, evidence=f.source,
                                          start=_start(f)))
-            elif f.code in codes:
-                what = "date" if f.code == "ONS002" else "count" if f.code == "ONS003" else "number"
-                findings.append(_finding(f.code, f"{f.raw}: no {what} like it in the evidence", claim,
+            elif code in codes:
+                what = "date" if code == "ONS002" else "count" if code == "ONS003" else "number"
+                findings.append(_finding(code, f"{f.raw}: no {what} like it in the evidence", claim,
                                          start=_start(f), known_row=f.known_row))
     if "ONS006" in codes:
-        findings += [_finding("ONS006", f"{raw}: the evidence has no column for its period", claim)
-                     for claim, raw in review.unchecked]
+        findings += [_finding("ONS006", f"{f.raw}: the evidence has no column for its period", f.claim, start=_start(f))
+                     for f in review.unchecked]
     if "ONS201" in codes:
         for claim in missed:
             findings.append(_finding("ONS201", "the extractor missed this number; it was checked anyway", claim))
 
-    return Result(Path(path), claims, findings, len(evidence.passages), use_model, notes, len(review.unchecked))
+    return Result(Path(path), claims, findings, len(evidence.passages), use_model, notes, unchecked)

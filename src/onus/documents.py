@@ -75,7 +75,7 @@ class Document:
             text = " ".join(block.text.split())
             if not text or _BARE_NUMBER.match(text) and not block.context:  # a page number, not a table cell
                 continue
-            if (block.label, text) in seen:  # a slide repeats its eyebrow, a table its header
+            if (block.label, text) in seen and not block.places:  # a slide repeats its eyebrow, a table its header
                 continue
             seen.add((block.label, text))
             self.blocks.append(replace(block, id=len(self.blocks), text=text))
@@ -133,7 +133,7 @@ def _within(line: str, index: int, places: tuple[Cell, ...]) -> tuple[Cell, ...]
     return tuple(replace(c, start=c.start - start, end=c.end - start) for c in places if start <= c.start < end)
 
 
-def _table(label: str, rows: list[list[str]], caption: str) -> list[Block]:
+def _table(label: str, rows: list[list[str]], caption: str, number: int) -> list[Block]:
     """A pptx or docx table: the header row and caption say what every cell below is about and in."""
     if not rows:
         return []
@@ -142,7 +142,7 @@ def _table(label: str, rows: list[list[str]], caption: str) -> list[Block]:
     context = " ".join([caption, *header]).strip()
     out = [Block(0, label, cell, context=context) for cell in header]
     lines = [" | ".join(" ".join(cell.replace("|", " ").split()) for cell in row) for row in rows]
-    located = _places(lines)
+    located = {n: tuple(replace(c, table=number) for c in cells) for n, cells in _places(lines).items()}
     ranks = {i for i, h in enumerate(header) if _RANK.fullmatch(h.strip()) or i == 0 and not h.strip()}
     money = [not numbers.COUNTED.search(h) or _unit_of(h) is not None for h in header]
     for n, row in enumerate(rows[1:], start=1):
@@ -227,6 +227,7 @@ def _pptx(path: Path) -> tuple[list[Block], list[Figure]]:
 
     texts: list[Block] = []
     figures: list[Figure] = []
+    tables = 0
     for n, slide in enumerate(Presentation(str(path)).slides, start=1):
         pictures = graphs = 0
         title = slide.shapes.title.text_frame.text if slide.shapes.title is not None else ""
@@ -251,8 +252,10 @@ def _pptx(path: Path) -> tuple[list[Block], list[Figure]]:
                 figures.append(Figure(f"slide {n}", pictures, part.blob, _media(part.content_type), _alt(alt)))
                 continue
             if getattr(shape, "has_table", False) and shape.has_table:
+                tables += 1
                 rows = [[c.text_frame.text for c in row.cells] for row in shape.table.rows]
-                texts += [replace(b, text=p) for b in _table(f"slide {n}", rows, title) for p in b.text.split("\n")]
+                texts += [replace(b, text=p) for b in _table(f"slide {n}", rows, title, tables)
+                          for p in b.text.split("\n")]
             elif shape.has_text_frame:
                 for paragraph in shape.text_frame.text.split("\n"):
                     texts.append(Block(0, f"slide {n}", paragraph))
@@ -283,7 +286,7 @@ def _docx(path: Path) -> tuple[list[Block], list[Figure]]:
     for t, table in enumerate(d.tables, start=1):
         before = table._tbl.getprevious()
         caption = "".join(before.xpath(".//w:t/text()")) if before is not None and before.tag.endswith("}p") else ""
-        texts += _table(f"table {t}", [[cell.text for cell in row.cells] for row in table.rows], caption)
+        texts += _table(f"table {t}", [[cell.text for cell in row.cells] for row in table.rows], caption, t)
         pictures(f"table {t}", table._tbl)  # once per table: a merged cell is listed per column
     return texts, figures
 
