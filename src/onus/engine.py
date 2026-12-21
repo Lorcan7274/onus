@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from onus import claims as claims_mod
-from onus import documents, images, verify
+from onus import documents, images, statements, verify
 from onus.evidence import Evidence
 from onus.rules import RULES
 from onus.settings import Settings
@@ -22,6 +22,11 @@ class Finding:
     severity: str
     confidence: float | None = None
     evidence: str | None = None  # where the deciding passage came from
+    start: int | None = None  # where the number starts in the snippet: a row may hold it twice
+    known_row: bool = False  # in a table row the evidence also has, so more likely a slip than a new measure
+
+
+RANK = ("ONS005", "ONS102", "ONS001", "ONS002", "ONS101", "ONS003")
 
 
 @dataclass
@@ -32,6 +37,13 @@ class Result:
     evidence_passages: int
     used_model: bool
     notes: list[str] = field(default_factory=list)
+    unchecked: int = 0  # numbers for periods the evidence has no column for
+
+    def ranked(self) -> list[Finding]:
+        """Strongest first: what the evidence contradicts, then numbers it lacks, then dates and small counts;
+        within a rule, a number in a row the evidence also has comes first."""
+        return sorted(self.sorted(), key=lambda f: (RANK.index(f.code) if f.code in RANK else len(RANK),
+                                                    not f.known_row))
 
     def sorted(self) -> list[Finding]:
         def order(f):
@@ -41,6 +53,11 @@ class Result:
 
 def _finding(code, message, claim, **kw) -> Finding:
     return Finding(code, message, claim.label, claim.text, RULES[code].severity, **kw)
+
+
+def _start(failure: verify.Failure) -> int | None:
+    q, text = failure.quantity, failure.claim.text
+    return q.start if q is not None and text[q.start:].startswith(q.raw) else None
 
 
 def check(path: str | Path, evidence: Evidence, settings: Settings, model=None) -> Result:
@@ -67,6 +84,13 @@ def check(path: str | Path, evidence: Evidence, settings: Settings, model=None) 
         failures = verify.check_numbers(claim, evidence)
         checked.append((claim, failures))
 
+    review = statements.Review(checked, evidence)
+    checked = review.run()
+    if review.unchecked:
+        n = len(review.unchecked)
+        notes.append(f"{n} number{'s' if n != 1 else ''} not checked: the evidence has no column for "
+                     f"{'their periods' if n != 1 else 'its period'} (--extend-select ONS006 lists them)")
+
     cleared = set()
     if use_model:
         for claim, verdict in verify.judge(checked, evidence, model, settings.concurrency):
@@ -85,11 +109,18 @@ def check(path: str | Path, evidence: Evidence, settings: Settings, model=None) 
         for f in failures:
             if f.code == "ONS003" and claim.id in cleared:
                 continue
-            if f.code in codes:
+            if f.stated and "ONS005" in codes:
+                findings.append(_finding("ONS005", f"{f.raw}: {f.stated}", claim, evidence=f.source,
+                                         start=_start(f)))
+            elif f.code in codes:
                 what = "date" if f.code == "ONS002" else "count" if f.code == "ONS003" else "number"
-                findings.append(_finding(f.code, f"{f.raw}: no {what} like it in the evidence", claim))
+                findings.append(_finding(f.code, f"{f.raw}: no {what} like it in the evidence", claim,
+                                         start=_start(f), known_row=f.known_row))
+    if "ONS006" in codes:
+        findings += [_finding("ONS006", f"{raw}: the evidence has no column for its period", claim)
+                     for claim, raw in review.unchecked]
     if "ONS201" in codes:
         for claim in missed:
             findings.append(_finding("ONS201", "the extractor missed this number; it was checked anyway", claim))
 
-    return Result(Path(path), claims, findings, len(evidence.passages), use_model, notes)
+    return Result(Path(path), claims, findings, len(evidence.passages), use_model, notes, len(review.unchecked))

@@ -21,6 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from onus import numbers
 from onus.claims import Claim
 from onus.evidence import Evidence
 
@@ -52,9 +53,15 @@ class Failure:
     claim: Claim
     raw: str
     kind: str
+    quantity: numbers.Quantity | None = None
+    stated: str = ""  # what the evidence's cell for the same row and period states instead
+    source: str | None = None
+    known_row: bool = False  # the evidence has a table row with this number's label
 
     @property
     def code(self) -> str:
+        if self.stated:
+            return "ONS005"
         if self.kind in ("year", "quarter", "date", "duration"):
             return "ONS002"
         if self.kind == "count" and self.value <= SMALL_COUNT:
@@ -87,7 +94,7 @@ def check_numbers(claim: Claim, evidence: Evidence) -> list[Failure]:
             derived = True
             claim.derivations.append(f"{q.raw} = {made[1].raw} in {made[0].source}")
             continue
-        failures.append(Failure(claim, q.raw, q.kind))
+        failures.append(Failure(claim, q.raw, q.kind, q))
     if claim.quantities:
         claim.status = "unsupported" if failures else ("derived" if derived else "supported")
     return failures

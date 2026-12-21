@@ -4,12 +4,14 @@ Pictures are collected alongside, for the model to transcribe (images.py)."""
 
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from onus import numbers
+from onus.evidence import Cell, table_cells
 
 # A block that is only a short number is a page number or a list marker.
 _BARE_NUMBER = re.compile(r"^\s*\d{1,3}\s*$")
@@ -28,6 +30,7 @@ class Block:
     unit: str = ""  # the currency and scale that value's chart or table names ("$B"), if it names one
     cells: bool = False  # a table row or cell: a bare number filling a cell is money in `unit`
     context: str = ""  # a table's caption and header row, which say what its numbers are about
+    places: tuple[Cell, ...] = ()  # the table cells its numbers sit in, by position in `text`
 
 
 @dataclass(frozen=True)
@@ -139,6 +142,18 @@ def _table(label: str, rows: list[list[str]], caption: str) -> list[Block]:
                       cells=bool(row_unit) and i > 0 and (i >= len(money) or money[i]),
                       context=f"{context} {row[0]}" if i else context)
                 for i, cell in enumerate(row) if not (i in ranks and _BARE_NUMBER.match(cell))]
+    return out
+
+
+def _places(lines: list[str]) -> dict[int, tuple[Cell, ...]]:
+    """Each line's table cells, positioned within the line."""
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line) + 1)
+    out: dict[int, tuple[Cell, ...]] = {}
+    for cell in table_cells("\n".join(lines)):
+        i = bisect.bisect_right(starts, cell.start) - 1
+        out[i] = (*out.get(i, ()), replace(cell, start=cell.start - starts[i], end=cell.end - starts[i]))
     return out
 
 
@@ -264,7 +279,9 @@ def _docx(path: Path) -> tuple[list[Block], list[Figure]]:
 
 
 def _text(path: Path) -> tuple[list[Block], list[Figure]]:
-    return _text_tables(path.read_text().splitlines()), []
+    lines = [" ".join(line.split()) for line in path.read_text().splitlines()]
+    places = _places(lines)
+    return [replace(b, places=places.get(i, ())) for i, b in enumerate(_text_tables(lines))], []
 
 
 READERS = {".pptx": _pptx, ".docx": _docx, ".md": _text, ".txt": _text, ".markdown": _text}

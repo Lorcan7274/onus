@@ -54,7 +54,7 @@ def as_dict(r: Result) -> dict:
         "used_model": r.used_model,
         "notes": r.notes,
         "findings": [{"code": f.code, "message": f.message, "label": f.label, "snippet": f.snippet,
-                      "severity": f.severity, "confidence": f.confidence, "evidence": f.evidence}
+                      "severity": f.severity, "confidence": f.confidence, "evidence": f.evidence, "start": f.start}
                      for f in r.sorted()],
         "claims": [_claim(c) for c in r.claims],
     }

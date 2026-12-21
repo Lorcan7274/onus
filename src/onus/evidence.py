@@ -113,6 +113,7 @@ class Cell:
     label: str
     column: str
     section: str = ""
+    table: int = field(default=0, compare=False)  # which of a text's tables it is in
 
 
 def _parts(line: str, offset: int) -> list[tuple[int, int, str]]:
@@ -185,17 +186,24 @@ def table_cells(text: str) -> list[Cell]:
     or a period header, or with two numbers or more. A blank line ends a table."""
     out: list[Cell] = []
     headers: list[tuple[list[str], list[str]]] = []
-    in_data, stated, pos, section = False, False, 0, ""
+    in_data, stated, pos, section, width = False, False, 0, "", 0
     pending: list[Cell] = []  # a bare headerless row's cells, kept once a second row shows it is a table
+    table = 0
+    above: tuple[list[tuple[list[str], list[str]]], int] = [], 0  # the last table's headers and width
     noted = False  # the last line was a unit note: a blank line before its table keeps it
     for line in text.split("\n"):
         start, pos = pos, pos + len(line) + 1
         if not line.strip():
+            if in_data and headers:
+                above = headers, width
             headers, in_data, stated, section, pending = [], False, stated and noted, "", []
+            table += 1
             continue
         if _SEPARATOR.fullmatch(line.strip()):
             continue  # "|---|:---:|" only rules a markdown table
         row = "|" in line
+        if not row and re.search(r"[A-Za-z]", line):
+            above = [], 0  # words between two tables: the second is its own
         parts = _parts(line, start) if row else [(start, pos - 1, line.strip())]
         values = [c for c in parts[1:] if numbers.VALUE_CELL.fullmatch(c[2])] if row else []
         noted = bool(numbers.UNIT_NOTE.search(line)) and not values
@@ -209,7 +217,9 @@ def table_cells(text: str) -> list[Cell]:
             section = named[0].rstrip(":")  # "Operating income:" heads the rows below it
             continue
         if values and not years:
-            in_data = True
+            in_data, width = True, len(_slots(line))
+            if not headers and width == above[1]:
+                headers = above[0]  # a page break splits a table, and only its first part has the headers
             if stated or len(values) > 1 and 2 * len(values) >= len(parts) - 1:
                 row_slots = _slots(line)
                 places, at = [], 0
@@ -218,7 +228,8 @@ def table_cells(text: str) -> list[Cell]:
                     places.append(at)
                     at += 1
                 columns = _columns(headers, row_slots, places)
-                found = [Cell(a, b, parts[0][2], c, section) for (a, b, _), c in zip(values, columns, strict=True)]
+                found = [Cell(a, b, parts[0][2], c, section, table)
+                         for (a, b, _), c in zip(values, columns, strict=True)]
                 if stated or headers or pending or re.search(r"[$€£%]", line):
                     out += pending + found
                     pending = []
