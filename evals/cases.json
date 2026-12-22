@@ -104,6 +104,8 @@
       "expect": [
         {"code": "ONS005", "number": "$5,817", "text": "| Fare revenue | $6,412 | $5,817 | $5,523 |"},
         {"code": "ONS005", "number": "3,802", "text": "| Pass revenue | 2,208 | 3,802 | 2,153 |"},
+        {"code": "ONS001", "number": "$5,523", "text": "| Fare revenue | $6,412 | $5,817 | $5,523 |"},
+        {"code": "ONS001", "number": "2,153", "text": "| Pass revenue | 2,208 | 3,802 | 2,153 |"},
         {"code": "ONS002", "number": "March 31", "text": "Three Months Ended March 31, 2025"},
         {"code": "ONS001", "number": "$914 thousand", "text": "Winter storage rent came to $914 thousand."}
       ],

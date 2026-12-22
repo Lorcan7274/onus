@@ -14,7 +14,7 @@ _COLOR = {"error": "\033[31m", "warning": "\033[33m", "info": "\033[36m"}
 _DIM, _BOLD, _RESET = "\033[2m", "\033[1m", "\033[0m"
 
 
-def render_text(results: list[Result], stream=None, summary: bool = True) -> None:
+def render_text(results: list[Result], stream=None, summary: bool = True, top: int | None = None) -> None:
     stream = stream or sys.stdout
     color = stream.isatty() and "NO_COLOR" not in os.environ
     dim, bold, reset = (_DIM, _BOLD, _RESET) if color else ("", "", "")
@@ -22,8 +22,10 @@ def render_text(results: list[Result], stream=None, summary: bool = True) -> Non
     for r in results:
         for note in r.notes:
             print(f"{dim}{r.path}: {note}{reset}", file=stream)
-        for f in r.sorted():
-            counts[f.code] += 1
+        counts.update(f.code for f in r.findings)
+        if top and len(r.findings) > top:
+            print(f"{dim}{r.path}: showing the {top} strongest of {len(r.findings)} findings{reset}", file=stream)
+        for f in r.sorted(top):
             code = f"{_COLOR.get(f.severity, '')}{f.code}{reset}" if color else f.code
             conf = f" p={f.confidence:.2f}" if f.confidence is not None else ""
             print(f"{bold}{r.path}{reset}:{f.label}: {code} {f.message}{dim}{conf}{reset}", file=stream)
@@ -39,8 +41,8 @@ def render_text(results: list[Result], stream=None, summary: bool = True) -> Non
         elif not total:
             print(f"All {claims} claims supported ({mode}).", file=stream)
         else:
-            top = ", ".join(f"{c} ×{n}" for c, n in counts.most_common())
-            print(f"\n{total} finding{'s' if total != 1 else ''} across {claims} claims ({top}; {mode}).",
+            rules = ", ".join(f"{c} ×{n}" for c, n in counts.most_common())
+            print(f"\n{total} finding{'s' if total != 1 else ''} across {claims} claims ({rules}; {mode}).",
                   file=stream)
 
 
@@ -51,7 +53,7 @@ def _claim(c) -> dict:
             "derivations": c.derivations, "reason": c.reason or None, "confidence": c.confidence}
 
 
-def as_dict(r: Result) -> dict:
+def as_dict(r: Result, top: int | None = None) -> dict:
     return {
         "path": str(r.path),
         "evidence_passages": r.evidence_passages,
@@ -60,12 +62,12 @@ def as_dict(r: Result) -> dict:
         "unchecked": r.unchecked,
         "findings": [{"code": f.code, "message": f.message, "label": f.label, "snippet": f.snippet,
                       "severity": f.severity, "confidence": f.confidence, "evidence": f.evidence, "start": f.start}
-                     for f in r.sorted()],
+                     for f in r.sorted(top)],
         "claims": [_claim(c) for c in r.claims],
     }
 
 
-def render_json(results: list[Result], stream=None) -> None:
+def render_json(results: list[Result], stream=None, top: int | None = None) -> None:
     stream = stream or sys.stdout
-    json.dump([as_dict(r) for r in results], stream, indent=2)
+    json.dump([as_dict(r, top) for r in results], stream, indent=2)
     stream.write("\n")

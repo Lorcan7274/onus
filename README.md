@@ -152,9 +152,9 @@ Table rows (`a | b | c`) are read cell by cell.
 
 When both sides have tables with dated columns, such as an earnings release
 and its 10-Q, cells are also compared by row label and period. A different
-value is ONS005, even if the number appears elsewhere in the evidence. A
-number for a period a full filing has no column for is counted in a note, not
-flagged; `--extend-select ONS006` lists them. `--top 20` prints only each
+value is ONS005, even if the number appears elsewhere in the evidence, as long
+as most of the table agrees. A number for a period a full filing has no column
+for is counted in a note, not flagged; `--extend-select ONS006` lists them. `--top 20` prints only each
 document's 20 strongest findings.
 
 ## Charts

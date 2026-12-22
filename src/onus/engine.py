@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import astuple, dataclass, field
 from pathlib import Path
 
 from onus import claims as claims_mod
@@ -45,14 +45,20 @@ class Result:
         return sorted(self.sorted(), key=lambda f: (RANK.index(f.code) if f.code in RANK else len(RANK),
                                                     not f.known_row))
 
-    def sorted(self) -> list[Finding]:
+    def sorted(self, top: int | None = None) -> list[Finding]:
+        """In document order; only the `top` strongest, if given."""
         def order(f):
             return ([int(n) for n in re.findall(r"\d+", f.label)], f.code)
-        return sorted(self.findings, key=order)
+        return sorted(self.ranked()[:top] if top else self.findings, key=order)
 
 
 def _finding(code, message, claim, **kw) -> Finding:
     return Finding(code, message, claim.label, claim.text, RULES[code].severity, **kw)
+
+
+def _distinct(findings: list[Finding]) -> list[Finding]:
+    """Without exact repeats: a Word table's cells share a label, so one number in two of them reads the same."""
+    return list({astuple(f): f for f in findings}.values())
 
 
 def _start(failure: verify.Failure) -> int | None:
@@ -127,4 +133,4 @@ def check(path: str | Path, evidence: Evidence, settings: Settings, model=None) 
         for claim in missed:
             findings.append(_finding("ONS201", "the extractor missed this number; it was checked anyway", claim))
 
-    return Result(Path(path), claims, findings, len(evidence.passages), use_model, notes, unchecked)
+    return Result(Path(path), claims, _distinct(findings), len(evidence.passages), use_model, notes, unchecked)

@@ -7,17 +7,16 @@
   appears elsewhere in the evidence. A cell that agrees is supported.
 
 - A number in a column for a period the evidence's statements do not cover is
-  counted in a note and no longer reported as ONS001 or ONS003. So is a
-  sentence repeating one. ONS006, off by default, lists them, and the JSON
-  report counts them as `unchecked`.
-
-- A percentage that a document's own table row or revenue line gives counts as
-  arithmetic, if its inputs were not flagged.
+  counted in a note and no longer reported as ONS001 to ONS003, unless its row
+  holds a contradicted number. ONS006, off by default, lists them, and the JSON
+  report counts them as `unchecked` and gives a claim with no other failure the
+  status `uncheckable`. A run with only such numbers exits 0.
 
 - A "$ | %" pair of column headings no longer shifts the headings beside it, and
   a date alone on a header row is read as a header.
 
-- `--top N` prints each document's strongest findings. A finding about a number has
+- `--top N` prints each document's strongest findings. `--report` still has them
+  all. A finding about a number has
   a `start` in the JSON report, the number's position in its snippet.
 
 - Checking a long filing takes a fraction of the time: quantities are looked up

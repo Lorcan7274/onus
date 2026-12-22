@@ -66,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--report", type=Path, metavar="FILE", help="write the fact-check report (every claim) as JSON")
     p.add_argument("--format", choices=("text", "json"), default="text")
     p.add_argument("--top", type=_positive, metavar="N",
-                   help="only each document's N strongest findings: contradictions first, then unsupported numbers")
+                   help="print only each document's N strongest findings: contradictions, then unsupported numbers")
     p.add_argument("-q", "--quiet", action="store_true", help="findings only, no summary line")
     p.add_argument("--list-rules", action="store_true", help="print the rule catalog and exit")
     p.add_argument("--explain", metavar="CODE", help="print one rule's full explanation and exit")
@@ -146,16 +146,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"onus: {raw}: {type(e).__name__}: {e}", file=sys.stderr)
             return 2
 
-    for result in results:
-        if args.top and len(result.findings) > args.top:
-            result.notes.append(f"showing the {args.top} strongest of {len(result.findings)} findings")
-            result.findings = result.ranked()[:args.top]
     if args.report:
         args.report.write_text(json.dumps([as_dict(r) for r in results], indent=2) + "\n")
     if args.format == "json":
-        render_json(results)
+        render_json(results, top=args.top)
     else:
-        render_text(results, summary=not args.quiet)
+        render_text(results, summary=not args.quiet, top=args.top)
     return 1 if any(r.findings for r in results) else 0
 
 
